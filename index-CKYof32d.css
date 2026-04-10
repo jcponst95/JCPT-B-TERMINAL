@@ -1,0 +1,32 @@
+const { YAHOO_CHART, fetchJSON, cors } = require("../_lib/yahoo");
+
+module.exports = async function handler(req, res) {
+  cors(res);
+  if (req.method === "OPTIONS") return res.status(200).end();
+  try {
+    const { symbol } = req.query;
+    const [chartData, newsData] = await Promise.allSettled([
+      fetchJSON(`${YAHOO_CHART}${encodeURIComponent(symbol)}?range=1d&interval=1d&includePrePost=false`),
+      fetchJSON(`https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(symbol)}&newsCount=8&quotesCount=0&enableFuzzyQuery=false`),
+    ]);
+    let info = null;
+    if (chartData.status === "fulfilled") {
+      const result = chartData.value?.chart?.result?.[0];
+      if (result) {
+        const meta = result.meta;
+        const price = meta.regularMarketPrice ?? null;
+        const prev = meta.chartPreviousClose ?? meta.previousClose ?? null;
+        info = { symbol: meta.symbol, name: meta.shortName ?? meta.longName ?? meta.symbol, exchangeName: meta.exchangeName ?? "", instrumentType: meta.instrumentType ?? "", currency: meta.currency ?? "USD", price, previousClose: prev, change: price && prev ? price - prev : null, changePercent: price && prev && prev !== 0 ? ((price - prev) / prev) * 100 : null, dayHigh: meta.regularMarketDayHigh ?? null, dayLow: meta.regularMarketDayLow ?? null, volume: meta.regularMarketVolume ?? null, high52: meta.fiftyTwoWeekHigh ?? null, low52: meta.fiftyTwoWeekLow ?? null, open: meta.regularMarketOpen ?? null, marketCap: null };
+      }
+    }
+    if (!info) return res.status(404).json({ error: "Symbol not found" });
+    let news = [];
+    if (newsData.status === "fulfilled") {
+      const rawNews = newsData.value?.news ?? [];
+      news = rawNews.map((n) => ({ title: n.title ?? "", publisher: n.publisher ?? "", link: n.link ?? "", publishedAt: n.providerPublishTime ? new Date(n.providerPublishTime * 1000).toISOString() : null, thumbnail: n.thumbnail?.resolutions?.[0]?.url ?? null }));
+    }
+    res.json({ info, news });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+};
